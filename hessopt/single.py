@@ -62,7 +62,12 @@ class TimeSeries():
 def find_tau_for_loss_ratio(model, ratio=0.2):
     args = (model, ratio)
     # TODO extract info from return and check if converged
-    return root_scalar(_find_tau_helper, args=args, method="secant", x0=0)
+    res = root_scalar(_find_tau_helper, args=args, method="secant", x0=0)
+    tau = res.root
+    model.tau = tau
+    model.build()
+    model.solve()
+    return tau
 
 
 def _find_tau_helper(tau, model, ratio):
@@ -84,7 +89,12 @@ def find_eta_tau_for_abs_losses(model, ratio=0.2, abs_losses=16.7224):
         #bounds=((0, 0), (1, 1)),
         method='lm',
     )
-    return opt_res
+    eta, tau = opt_res.x[0], opt_res.x[1]
+    model.eta = eta
+    model.tau = tau
+    model.build()
+    model.solve()
+    return eta, tau
 
 
 def _find_eta_tau_helper(etatau, model, ratio, abs_losses):
@@ -97,8 +107,20 @@ def _find_eta_tau_helper(etatau, model, ratio, abs_losses):
     return loss_tau - ratio*loss_total, loss_total - abs_losses
 
 
-def set_of_equal_loss_storages():
-    pass
+def set_of_equal_loss_storages(
+        ts,
+        ref_eta=0.95,
+        ref_ratio=0.2,
+        other_ratios=(0, 0.1, 0.5, 1)
+):
+    ref_model = SingleOptModel(ts, ref_eta, 0)
+    ref_tau = find_tau_for_loss_ratio(ref_model, ratio=ref_ratio)
+    ref_loss = ref_model.results["loss_total"]
+    etatau_list = list()
+    for ratio in other_ratios:
+        etatau = find_eta_tau_for_abs_losses(ref_model, ratio, ref_loss)
+        etatau_list.append(etatau)
+    return etatau_list
 
 
 class SingleOptModel():
