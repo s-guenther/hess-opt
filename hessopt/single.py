@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """
 Implements a single-storage optimization model that determines the needed
 Energy Capacity for a given load profile or time series. In this calculation,
@@ -24,39 +25,7 @@ import numpy as np
 import pyomo.environ as pyo
 from scipy.optimize import root_scalar, least_squares
 
-
-class TimeSeries():
-    def __init__(self, t, x=None, dt=None):
-        # Special Case 1: argument is already a time series
-        if isinstance(t, TimeSeries):
-            self.x = t.x
-            self.t = t.t
-            self.dt = t.dt
-            return
-
-        # Special case 2: only t provided, which is interpreted as the x values
-        # without a time vector
-        if x is None and dt is None:
-            self.x = np.array(t)
-            self.t = np.arange(len(t)) + 1
-            self.dt = np.ones(len(t))
-            return
-
-        # Special case 3: t and dt provided, but not x - t is interpreted as
-        # the x values dt is expected to be a scalar and used for every time
-        # step 
-        if x is None and dt is not None:
-            self.x = np.array(t)
-            self.dt = np.ones(len(t))*dt
-            self.t = np.cumsum(self.dt)
-            return
-        
-        self.t = np.array(t)
-        self.x = np.array(x)
-        self.dt = np.diff(np.concat([0], t))
-    
-    def __len__(self):
-        return len(self.x)
+from hessopt.util import TimeSeries
 
 
 def find_tau_for_loss_ratio(model, ratio=0.2):
@@ -116,7 +85,7 @@ def set_of_equal_loss_storages(
     ref_model = SingleOptModel(ts, ref_eta, 0)
     ref_tau = find_tau_for_loss_ratio(ref_model, ratio=ref_ratio)
     ref_loss = ref_model.results["loss_total"]
-    etatau_list = list()
+    etatau_list = [(ref_eta, ref_tau)]
     for ratio in other_ratios:
         etatau = find_eta_tau_for_abs_losses(ref_model, ratio, ref_loss)
         etatau_list.append(etatau)
@@ -143,7 +112,7 @@ class SingleOptModel():
         """Internally creates the underlying model with the help of the pyomo
         framework."""
         # Model Instantiation and Index
-        model = pyo.ConcreteModel(name="MPCModel")
+        model = pyo.ConcreteModel(name="SingleOptModel")
         ind = pyo.Set(initialize=range(len(self.ts)), ordered=True)
         model.ind = ind
 
@@ -171,7 +140,7 @@ class SingleOptModel():
         # Add objective
         model.obj = pyo.Objective(expr=model.e_max)
 
-        # Add to MPCModel object
+        # Add to SingleOptModel object
         self.model = model
 
     def solve(self, solver='glpk', options=None):
