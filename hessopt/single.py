@@ -23,7 +23,7 @@ from warnings import warn
 
 import numpy as np
 import pyomo.environ as pyo
-from scipy.optimize import root_scalar, least_squares
+from scipy.optimize import least_squares, root_scalar
 
 from hessopt.util import TimeSeries
 
@@ -45,7 +45,7 @@ def _find_tau_helper(tau, model, ratio):
     model.solve()
     loss_total = model.results["loss_total"]
     loss_tau = model.results["loss_tau"]
-    return loss_tau - ratio*loss_total
+    return loss_tau - ratio * loss_total
 
 
 def find_eta_tau_for_abs_losses(model, ratio=0.2, abs_losses=16.7224):
@@ -55,8 +55,8 @@ def find_eta_tau_for_abs_losses(model, ratio=0.2, abs_losses=16.7224):
         _find_eta_tau_helper,
         x0=(0.95, 1e-3),
         args=args,
-        #bounds=((0, 0), (1, 1)),
-        method='lm',
+        # bounds=((0, 0), (1, 1)),
+        method="lm",
     )
     eta, tau = opt_res.x[0], opt_res.x[1]
     model.eta = eta
@@ -73,14 +73,11 @@ def _find_eta_tau_helper(etatau, model, ratio, abs_losses):
     model.solve()
     loss_tau = model.results["loss_tau"]
     loss_total = model.results["loss_total"]
-    return loss_tau - ratio*loss_total, loss_total - abs_losses
+    return loss_tau - ratio * loss_total, loss_total - abs_losses
 
 
 def set_of_equal_loss_storages(
-        ts,
-        ref_eta=0.95,
-        ref_ratio=0.2,
-        other_ratios=(0, 0.1, 0.5, 1)
+    ts, ref_eta=0.95, ref_ratio=0.2, other_ratios=(0, 0.1, 0.5, 1)
 ):
     ref_model = SingleOptModel(ts, ref_eta, 0)
     ref_tau = find_tau_for_loss_ratio(ref_model, ratio=ref_ratio)
@@ -89,10 +86,14 @@ def set_of_equal_loss_storages(
     for ratio in other_ratios:
         etatau = find_eta_tau_for_abs_losses(ref_model, ratio, ref_loss)
         etatau_list.append(etatau)
-    return etatau_list
+
+    ratios = [
+        ref_ratio,
+    ] + list(other_ratios)
+    return etatau_list, ratios
 
 
-class SingleOptModel():
+class SingleOptModel:
     def __init__(self, ts, eta=1, tau=0, build_and_solve=False):
         self.ts = TimeSeries(ts)
         self.eta = eta
@@ -143,7 +144,7 @@ class SingleOptModel():
         # Add to SingleOptModel object
         self.model = model
 
-    def solve(self, solver='glpk', options=None):
+    def solve(self, solver="glpk", options=None):
         """Internally solves the model and writes the results into the object.
         Be sure to call `.build()` first."""
         solver = pyo.SolverFactory(solver)
@@ -170,12 +171,16 @@ class SingleOptModel():
             "e_init",
         ]
         for var in varnames:
-            results[var] = \
-                np.array(list(getattr(self.model, var).get_values().values()))
+            results[var] = np.array(
+                list(getattr(self.model, var).get_values().values())
+            )
         results["power"] = results["p_plus"] + results["p_minus"]
         results["loss_eta"] = np.sum(
-            (results["p_plus"] * (1 - self.eta) + 
-             results["p_minus"] * (1 - 1/self.eta)) * self.ts.dt
+            (
+                results["p_plus"] * (1 - self.eta)
+                + results["p_minus"] * (1 - 1 / self.eta)
+            )
+            * self.ts.dt
         )
         results["loss_tau"] = np.sum(results["energy"] * self.tau * self.ts.dt)
         results["loss_total"] = results["loss_eta"] + results["loss_tau"]

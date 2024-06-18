@@ -6,11 +6,12 @@ the total dimension for a given load profil or time series. This model is
 formulated as a QP-model with the pyomo module and solved by interfacing to the
 ipopt-solver (or others can be chosen)
 """
+import copy
 from warnings import warn
 
-from matplotlib import pyplot as plt
 import numpy as np
 import pyomo.environ as pyo
+from matplotlib import pyplot as plt
 
 from hessopt.single import SingleOptModel
 from hessopt.util import TimeSeries
@@ -23,16 +24,16 @@ def determine_e_p_from_ts(ts):
     return es, ps
 
 
-
-class HybridOptModel():
+class HybridOptModel:
     def __init__(
-            self,
-            ts,
-            pe_rel_ratios=(0.4, 3),
-            etatau_base=(0.94, 1e-4),
-            etatau_peak=(0.97, 6e-4),
-            e_p_single=None,
-            build_and_solve=False):
+        self,
+        ts,
+        pe_rel_ratios=(0.4, 3),
+        etatau_base=(0.94, 1e-4),
+        etatau_peak=(0.97, 6e-4),
+        e_p_single=None,
+        build_and_solve=False,
+    ):
         """Initialize a Hybrid Storage Optimization Model"""
         self.ts = TimeSeries(ts)
 
@@ -47,15 +48,17 @@ class HybridOptModel():
         self.eta_peak = etatau_peak[0]
         self.tau_peak = etatau_peak[1]
 
-        self.model = None
-        self.solverstatus = None
-        self.results = None
+        self.model_1st = None
+        self.model_2nd = None
+        self.solverstatus_1st = None
+        self.solverstatus_2nd = None
+        self.results_1st = None
+        self.results_2nd = None
 
         if build_and_solve:
-            self.build()
-            self.solve()
+            self.build_and_solve()
 
-    def build(self):
+    def build_1st(self):
         # Model Instantiation and Index
         model = pyo.ConcreteModel(name="HybridOptModel")
         ind = pyo.Set(initialize=range(len(self.ts)), ordered=True)
@@ -63,12 +66,12 @@ class HybridOptModel():
 
         # Add non-pyomo-object vars to model
         model.ts = self.ts
-        model.peb = self.pe_base 
-        model.pep = self.pe_peak 
-        model.etab = self.eta_base 
-        model.taub = self.tau_base 
-        model.etap = self.eta_peak 
-        model.taup = self.tau_peak 
+        model.peb = self.pe_base
+        model.pep = self.pe_peak
+        model.etab = self.eta_base
+        model.taub = self.tau_base
+        model.etap = self.eta_peak
+        model.taup = self.tau_peak
         model.es = self.e_single
         model.ps = self.p_single
 
@@ -117,10 +120,10 @@ class HybridOptModel():
             expr=model.pp_min == -model.pp_max
         )
         model.con_lock_pe_base = pyo.Constraint(
-            expr=model.pb_max == model.peb*model.ps/model.es*model.eb_max
+            expr=model.pb_max == model.peb * model.ps / model.es * model.eb_max
         )
         model.con_lock_pe_peak = pyo.Constraint(
-            expr=model.pp_max == model.pep*model.ps/model.es*model.ep_max
+            expr=model.pp_max == model.pep * model.ps / model.es * model.ep_max
         )
 
         # Add constraint that locks base/peak plus and minus
@@ -137,22 +140,64 @@ class HybridOptModel():
         model.obj = pyo.Objective(expr=_objective_expression(model))
 
         # Add to HybridOptModel object
-        self.model = model
+        self.model_1st = model
 
-    def solve(self, solver='ipopt', options=None):
-        """Internally solves the model and writes the results into the object.
-        Be sure to call `.build()` first."""
+    def build_2nd(self):
+        if self.results_1st is None:
+            msg = (
+                "Be sure to run and solve the first stage in advance. "
+                "Doing nothing."
+            )
+            warn(msg)
+        e_base = self.results_1st["eb_max"][0]
+        e_peak = self.results_1st["ep_max"][0]
+        model = copy.deepcopy(self.model_1st)
+
+        model.con_lock_baseenergy = pyo.Constraint(expr=model.eb_max == e_base)
+        model.con_lock_peakenergy = pyo.Constraint(expr=model.ep_max == e_peak)
+
+        model.del_component(model.obj)
+        model.obj = pyo.Objective(
+            expr=sum(model.base[ii] ** 2 for ii in model.ind)
+        )
+        self.model_2nd = model
+
+    def solve_1st(self, solver="ipopt", options=None):
+        """Internally solves the model for the dimensioning problem and writes
+        the results into the object.  Be sure to call `.build_1st()` first."""
         solver = pyo.SolverFactory("ipopt")
-        status = solver.solve(self.model)
+        status = solver.solve(self.model_1st)
         isvalid = status["Solver"][0]["Status"] == "ok"
-        self.solverstatus = status
+        self.solverstatus_1st = status
         if not isvalid:
             warn("Optimization unsuccessful")
-        self.results = self._extract_data()
+        self.results_1st = self._extract_data(which="1st")
 
-    def _extract_data(self):
+    def solve_2nd(self, solver="ipopt", options=None):
+        """Internally solves the model for the dynamic stress and cycle
+        minimization and writes the results into the object.  Be sure to call
+        `.build_2nd()` first."""
+        solver = pyo.SolverFactory("ipopt")
+        status = solver.solve(self.model_2nd)
+        isvalid = status["Solver"][0]["Status"] == "ok"
+        self.solverstatus_2nd = status
+        if not isvalid:
+            warn("Optimization unsuccessful")
+        self.results_2nd = self._extract_data(which="2nd")
+
+    def build_and_solve(self):
+        self.build_1st()
+        self.solve_1st()
+        self.build_2nd()
+        self.solve_2nd()
+
+    def _extract_data(self, which="1st"):
         """Writes variables from pyomo model object into .results property"""
-        if self.model is None:
+        if which == "1st":
+            model = self.model_1st
+        elif which == "2nd":
+            model = self.model_2nd
+        if model is None:
             return
         results = dict()
         varnames = [
@@ -165,33 +210,42 @@ class HybridOptModel():
             "peakminus",
             "peakenergy",
             "hybrid",
+            "eb_max",
+            "ep_max",
         ]
         for var in varnames:
-            results[var] = list(getattr(self.model, var).get_values().values())
+            results[var] = list(getattr(model, var).get_values().values())
         return results
 
-    def plot(self):
+    def plot(self, which="2nd"):
         """Basic visualization of the results. Be sure to call .build() and
         .solve() first."""
-        if self.results is None:
-            warn('No results available. Return without doing anything.')
+        if which == "1st":
+            results = self.results_1st
+        elif which == "2nd":
+            results = self.results_2nd
+        else:
+            msg = f"Unknown which = {which}. Must be '1st' or '2nd'"
+            raise ValueError(msg)
+        if results is None:
+            warn("No results available. Return without doing anything.")
             return
         fig, axs = plt.subplots(2, 1, sharex=True)
         t = self.ts.t
-        axs[0].step(t, self.results['base'])
-        axs[0].step(t, self.results['peak'])
+        axs[0].step(t, results["base"])
+        axs[0].step(t, results["peak"])
         axs[0].step(t, self.ts.x)
-        axs[0].step(t, self.results['hybrid'])
-        axs[0].step(t, np.zeros_like(t), color='k', zorder=0)
+        axs[0].step(t, results["hybrid"])
+        axs[0].step(t, np.zeros_like(t), color="k", zorder=0)
 
-        axs[1].step(t, self.results['baseenergy'])
-        axs[1].step(t, self.results['peakenergy'])
-        axs[1].step(t, np.zeros_like(t), color='k', zorder=0)
+        axs[1].step(t, results["baseenergy"])
+        axs[1].step(t, results["peakenergy"])
+        axs[1].step(t, np.zeros_like(t), color="k", zorder=0)
 
-        axs[1].set_xlabel('time')
-        axs[0].set_ylabel('power')
-        axs[1].set_ylabel('energy')
-        axs[0].legend(['base', 'peak', 'in', 'hybrid'])
+        axs[1].set_xlabel("time")
+        axs[0].set_ylabel("power")
+        axs[1].set_ylabel("energy")
+        axs[0].legend(["base", "peak", "in", "hybrid"])
 
 
 # ##
@@ -199,6 +253,7 @@ class HybridOptModel():
 # ##
 
 # Bounds for base and peak power and energy
+
 
 def _bnd_base_power(model, ii):
     """Pyomo rule that sets the bounds for base power Pb- <= pb,k <= Pb+"""
@@ -242,6 +297,7 @@ def _bnd_energy_peak(model, ii):
 
 # Constraints that lock powers
 
+
 def _lock_base_power(model, ii):
     """Pyomo rule that sets pb = pb_plus + pb_minus"""
     return model.base[ii] == model.baseplus[ii] + model.baseminus[ii]
@@ -263,6 +319,7 @@ def _lock_input_power(model, ii):
 
 
 # Storage equation, integration constraints
+
 
 def _integrate_base(model, ii):
     """Pyomo rule that encodes the storage equation for the base storage"""
@@ -300,10 +357,11 @@ def _integrate_peak(model, ii):
 
 # Quadratic objective expression
 
+
 def _objective_expression(model):
     """Pyomo objective expression"""
     expression = (
-        1/model.es**2*(model.eb_max + model.ep_max)**2 +
-        1/model.ps**2*(model.pb_max + model.pp_max)**2
+        1 / model.es**2 * (model.eb_max + model.ep_max) ** 2
+        + 1 / model.ps**2 * (model.pb_max + model.pp_max) ** 2
     )
     return expression
