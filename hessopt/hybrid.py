@@ -149,8 +149,8 @@ class HybridOptModel:
                 "Doing nothing."
             )
             warn(msg)
-        e_base = self.results_1st["eb_max"][0]
-        e_peak = self.results_1st["ep_max"][0]
+        e_base = self.results_1st["eb_max"]
+        e_peak = self.results_1st["ep_max"]
         model = copy.deepcopy(self.model_1st)
 
         model.con_lock_baseenergy = pyo.Constraint(expr=model.eb_max == e_base)
@@ -199,7 +199,7 @@ class HybridOptModel:
             model = self.model_2nd
         if model is None:
             return
-        results = dict()
+        res = dict()
         varnames = [
             "base",
             "baseplus",
@@ -210,12 +210,89 @@ class HybridOptModel:
             "peakminus",
             "peakenergy",
             "hybrid",
+            "pb_max",
+            "pp_max",
             "eb_max",
             "ep_max",
+            "ebinit",
+            "epinit",
         ]
         for var in varnames:
-            results[var] = list(getattr(model, var).get_values().values())
-        return results
+            res[var] = list(getattr(model, var).get_values().values())
+        # convert scalar values to float instead of one-element list
+        scalar_converts = [
+            "pb_max",
+            "pp_max",
+            "eb_max",
+            "ep_max",
+            "ebinit",
+            "epinit",
+        ]
+        for var in scalar_converts:
+            res[var] = float(res[var][0])
+        # copy some values from object to results
+        copy_vars = [
+            "eta_base",
+            "eta_peak",
+            "tau_base",
+            "tau_peak",
+            "e_single",
+            "p_single",
+            "pe_base",
+            "pe_peak",
+        ]
+        for var in copy_vars:
+            res[var] = getattr(self, var)
+        # Add losses
+        res["loss_tau_base"] = self._losses_tau(
+            res["baseenergy"], self.ts.dt, self.tau_base
+        )
+        res["loss_tau_peak"] = self._losses_tau(
+            res["peakenergy"], self.ts.dt, self.tau_peak
+        )
+        res["loss_eta_base"] = self._losses_eta(
+            res["base"], self.ts.dt, self.eta_base
+        )
+        res["loss_eta_peak"] = self._losses_eta(
+            res["peak"], self.ts.dt, self.eta_peak
+        )
+        res["loss_total_base"] = res["loss_eta_base"] + res["loss_tau_base"]
+        res["loss_total_peak"] = res["loss_eta_peak"] + res["loss_tau_peak"]
+        res["loss_total"] = res["loss_total_base"] + res["loss_total_peak"]
+        res["loss_eta"] = res["loss_eta_base"] + res["loss_eta_peak"]
+        res["loss_tau"] = res["loss_tau_base"] + res["loss_tau_peak"]
+        # Add overdim
+        res["reldim"] = self._rel_dim(
+            [res["eb_max"] + res["ep_max"], res["pb_max"] + res["pp_max"]]
+        )
+        res["reldim_base"] = self._rel_dim([res["eb_max"], res["pb_max"]])
+        res["reldim_peak"] = self._rel_dim([res["ep_max"], res["pp_max"]])
+        es, ps = res["e_single"], res["p_single"]
+        res["reldim_power"] = (res["pb_max"] + res["pp_max"]) / ps
+        res["reldim_power_base"] = res["pb_max"] / ps
+        res["reldim_power_peak"] = res["pp_max"] / ps
+        res["reldim_energy"] = (res["eb_max"] + res["ep_max"]) / es
+        res["reldim_energy_base"] = res["eb_max"] / es
+        res["reldim_energy_peak"] = res["ep_max"] / es
+        return res
+
+    @staticmethod
+    def _losses_eta(power, dt, eta):
+        power = np.array(power)
+        pplus = power * (power >= 0)
+        pminus = power * (power < 0)
+        return np.sum((pplus * (1 - eta) + pminus * (1 - 1 / eta)) * dt)
+
+    @staticmethod
+    def _losses_tau(energy, dt, tau):
+        return np.sum(energy * dt * tau)
+
+    def _rel_dim(self, ep, ep_ref=None):
+        if ep_ref is None:
+            ep_ref = [self.e_single, self.p_single]
+        d1 = np.linalg.norm(np.array(ep))
+        d2 = np.linalg.norm(ep_ref)
+        return d1 / d2
 
     def plot(self, which="2nd"):
         """Basic visualization of the results. Be sure to call .build() and
