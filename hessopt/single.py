@@ -32,6 +32,11 @@ def find_tau_for_loss_ratio(model, ratio=0.2):
     args = (model, ratio)
     # TODO extract info from return and check if converged
     res = root_scalar(_find_tau_helper, args=args, method="secant", x0=0)
+    if not res.converged:
+        warn(
+            "find_tau_for_loss_ratio did not converge. "
+            "Estimated tau is unreliable."
+        )
     tau = res.root
     model.tau = tau
     model.build()
@@ -58,6 +63,11 @@ def find_eta_tau_for_abs_losses(model, ratio=0.2, abs_losses=16.7224):
         # bounds=((0, 0), (1, 1)),
         method="lm",
     )
+    if not opt_res.success:
+        warn(
+            "find_eta_tau_for_abs_losses did not converge. "
+            "Estimated eta, tau is unreliable."
+        )
     eta, tau = opt_res.x[0], opt_res.x[1]
     model.eta = eta
     model.tau = tau
@@ -174,6 +184,8 @@ class SingleOptModel:
             results[var] = np.array(
                 list(getattr(self.model, var).get_values().values())
             )
+        results["e_max"] = results["e_max"][0]
+        results["e_init"] = results["e_init"][0]
         results["power"] = results["p_plus"] + results["p_minus"]
         results["loss_eta"] = np.sum(
             (
@@ -184,6 +196,11 @@ class SingleOptModel:
         )
         results["loss_tau"] = np.sum(results["energy"] * self.tau * self.ts.dt)
         results["loss_total"] = results["loss_eta"] + results["loss_tau"]
+        # copy some values from object to results
+        results["eta"] = self.eta
+        results["tau"] = self.tau
+        results["p_max"] = self.p_max
+        results["p_min"] = self.p_min
         return results
 
 
