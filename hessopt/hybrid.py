@@ -428,6 +428,9 @@ class HybridOptModel:
         ]
         for var in copy_vars:
             res[var] = getattr(self, var)
+        # Add hybrid dimensions
+        res["eh_max"] = res["eb_max"] + res["ep_max"]
+        res["ph_max"] = res["pb_max"] + res["pp_max"]
         # Add losses
         res["loss_tau_base"] = self._losses_tau(
             res["baseenergy"], self.ts.dt, self.tau_base
@@ -435,28 +438,26 @@ class HybridOptModel:
         res["loss_tau_peak"] = self._losses_tau(
             res["peakenergy"], self.ts.dt, self.tau_peak
         )
+        res["loss_tau"] = res["loss_tau_base"] + res["loss_tau_peak"]
         res["loss_eta_base"] = self._losses_eta(
             res["base"], self.ts.dt, self.eta_base
         )
         res["loss_eta_peak"] = self._losses_eta(
             res["peak"], self.ts.dt, self.eta_peak
         )
+        res["loss_eta"] = res["loss_eta_base"] + res["loss_eta_peak"]
         res["loss_total_base"] = res["loss_eta_base"] + res["loss_tau_base"]
         res["loss_total_peak"] = res["loss_eta_peak"] + res["loss_tau_peak"]
         res["loss_total"] = res["loss_total_base"] + res["loss_total_peak"]
-        res["loss_eta"] = res["loss_eta_base"] + res["loss_eta_peak"]
-        res["loss_tau"] = res["loss_tau_base"] + res["loss_tau_peak"]
         # Add overdim
-        res["reldim"] = self._rel_dim(
-            [res["eb_max"] + res["ep_max"], res["pb_max"] + res["pp_max"]]
-        )
+        res["reldim"] = self._rel_dim([res["eh_max"], res["ph_max"]])
         res["reldim_base"] = self._rel_dim([res["eb_max"], res["pb_max"]])
         res["reldim_peak"] = self._rel_dim([res["ep_max"], res["pp_max"]])
         es, ps = res["e_single"], res["p_single"]
-        res["reldim_power"] = (res["pb_max"] + res["pp_max"]) / ps
+        res["reldim_power"] = (res["ph_max"]) / ps
         res["reldim_power_base"] = res["pb_max"] / ps
         res["reldim_power_peak"] = res["pp_max"] / ps
-        res["reldim_energy"] = (res["eb_max"] + res["ep_max"]) / es
+        res["reldim_energy"] = (res["eh_max"]) / es
         res["reldim_energy_base"] = res["eb_max"] / es
         res["reldim_energy_peak"] = res["ep_max"] / es
         return res
@@ -536,9 +537,9 @@ class HybridOptModel:
         """
         if ep_ref is None:
             ep_ref = [self.e_single, self.p_single]
-        d1 = np.linalg.norm(np.array(ep))
-        d2 = np.linalg.norm(ep_ref)
-        return d1 / d2
+        e_rel = ep[0]/ep_ref[0]
+        p_rel = ep[1]/ep_ref[1]
+        return np.sqrt(e_rel**2 + p_rel**2)/np.sqrt(2)
 
     def plot(self, which="2nd"):
         """

@@ -69,8 +69,9 @@ def find_tau_for_loss_ratio(model, ratio=0.2):
         If the method does not converge and the estimated `tau` is unreliable.
     """
     args = (model, ratio)
-    # TODO extract info from return and check if converged
-    res = root_scalar(_find_tau_helper, args=args, method="secant", x0=0)
+    res = root_scalar(
+        _find_tau_helper, args=args, method="secant", x0=1e-3, x1=0.5e-3
+    )
     if not res.converged:
         warn(
             "find_tau_for_loss_ratio did not converge. "
@@ -146,7 +147,6 @@ def find_eta_tau_for_abs_losses(model, ratio=0.2, abs_losses=20):
         unreliable.
     """
     args = (model, ratio, abs_losses)
-    # TODO extract info from return and check if converged
     opt_res = least_squares(
         _find_eta_tau_helper,
         x0=(0.95, 1e-3),
